@@ -1,448 +1,115 @@
-/* =========================================================
-   NOJA'S CREATIONS
-   COLLECTIONS
-   Dynamic Collection Loading
-========================================================= */
-
 document.addEventListener("DOMContentLoaded", () => {
     loadCollections();
 });
 
-
-/* =========================================================
-   API
-========================================================= */
-
-const COLLECTIONS_API =
-    "/NOJAS-CREATIONS/server/products/read.php";
-
-
-/* =========================================================
-   COLLECTION CONFIGURATION
-========================================================= */
+const GITHUB_API = "https://api.github.com/repos/simmysmart/nojas-creations-website/contents/content/products";
 
 const collectionConfig = {
-    signature: {
-        container: "signatureCollection"
-    },
-
-    traditional: {
-        container: "traditionalCollection"
-    },
-
-    ankara: {
-        container: "ankaraCollection"
-    },
-
-    evening: {
-        container: "eveningCollection"
-    },
-
-    bridal: {
-        container: "bridalCollection"
-    },
-
-    agbada: {
-        container: "agbadaCollection"
-    }
+    signature: { container: "signatureCollection" },
+    traditional: { container: "traditionalCollection" },
+    ankara: { container: "ankaraCollection" },
+    evening: { container: "eveningCollection" },
+    bridal: { container: "bridalCollection" },
+    agbada: { container: "agbadaCollection" }
 };
 
-
-/* =========================================================
-   LOAD COLLECTIONS
-========================================================= */
-
 async function loadCollections() {
-
     try {
+        const res = await fetch(GITHUB_API);
+        if (!res.ok) throw new Error("Unable to load products.");
+        const files = await res.json();
 
-        console.log(
-            "Loading collections from:",
-            COLLECTIONS_API
-        );
-
-        const response = await fetch(COLLECTIONS_API);
-
-        if (!response.ok) {
-            throw new Error(
-                `HTTP error: ${response.status}`
-            );
+        const products = [];
+        for (const file of files) {
+            if (!file.name.endsWith(".md") && !file.name.endsWith(".json")) continue;
+            const fileRes = await fetch(file.download_url);
+            const text = await fileRes.text();
+            const p = parseFrontmatter(text);
+            if (p) products.push(formatProduct(p));
         }
 
-        const data = await response.json();
+        console.log("Published products:", products);
 
-        console.log(
-            "Collections API response:",
-            data
-        );
+        Object.entries(collectionConfig).forEach(([key, config]) => {
+            const list = products.filter(prod => String(prod.collection).toLowerCase() === key);
+            renderCollection(config.container, list);
+        });
 
-        if (!data.success) {
-            throw new Error(
-                data.message ||
-                "Unable to load products."
-            );
-        }
+        const latest = [...products].sort((a,b) => new Date(b.created_at) - new Date(a.created_at)).slice(0,6);
+        renderCollection("latestCollection", latest);
 
-
-        /* =================================================
-           ONLY PUBLISHED PRODUCTS
-        ================================================= */
-
-        const products = (data.products || [])
-            .filter(product =>
-                String(product.status).toLowerCase() ===
-                "published"
-            )
-            .map(formatProduct);
-
-
-        console.log(
-            "Published products:",
-            products
-        );
-
-
-        /* =================================================
-           LOAD MAIN COLLECTIONS
-        ================================================= */
-
-        Object.entries(collectionConfig).forEach(
-            ([collectionKey, config]) => {
-
-                const collectionProducts =
-                    products.filter(product => {
-
-                        return (
-                            String(product.collection)
-                                .toLowerCase() ===
-                            collectionKey
-                        );
-
-                    });
-
-
-                renderCollection(
-                    config.container,
-                    collectionProducts
-                );
-
-            }
-        );
-
-
-        /* =================================================
-           LOAD LATEST DESIGNS
-           Newest published products first
-        ================================================= */
-
-        const latestProducts = [...products]
-            .sort((a, b) => {
-
-                return (
-                    new Date(b.created_at) -
-                    new Date(a.created_at)
-                );
-
-            })
-            .slice(0, 6);
-
-
-        renderCollection(
-            "latestCollection",
-            latestProducts
-        );
-
-
-        console.log(
-            "Collections loaded successfully."
-        );
-
-    } catch (error) {
-
-        console.error(
-            "Collections loading error:",
-            error
-        );
-
-        showCollectionError(
-            error.message
-        );
+    } catch (e) {
+        console.error(e);
+        showCollectionError(e.message);
     }
 }
 
+function parseFrontmatter(text) {
+    // Decap saves: ---\n title: ... \n---\n body
+    const match = text.match(/^---\s*([\s\S]*?)\s*---/);
+    if (!match) return null;
+    const obj = {};
+    match[1].split("\n").forEach(line => {
+        const idx = line.indexOf(":");
+        if (idx === -1) return;
+        const k = line.slice(0, idx).trim();
+        let v = line.slice(idx+1).trim().replace(/^["']|["']$/g, "");
+        obj[k] = v;
+    });
+    return obj;
+}
 
-/* =========================================================
-   FORMAT PRODUCT
-========================================================= */
-
-function formatProduct(product) {
-
+function formatProduct(p) {
     return {
-
-        id: product.id,
-
-        name:
-            product.product_name ||
-            "Untitled Design",
-
-        description:
-            product.description ||
-            "",
-
-        category:
-            product.category ||
-            "",
-
-        collection:
-            product.collection ||
-            "",
-
-        price:
-            Number(product.price) || 0,
-
-        image:
-            getImagePath(product.image),
-
-        featured:
-            Number(product.featured) === 1,
-
-        status:
-            product.status,
-
-        created_at:
-            product.created_at,
-
-        updated_at:
-            product.updated_at
+        id: p.title?.toLowerCase().replace(/\s+/g, "-") || "design",
+        name: p.title || p.product_name || "Untitled Design",
+        description: p.description || "",
+        category: p.category || "",
+        collection: p.collection || p.category || "",
+        price: Number(p.price) || 0,
+        image: getImagePath(p.image || p.photo),
+        status: "published",
+        created_at: p.date || new Date().toISOString(),
     };
 }
 
-
-/* =========================================================
-   IMAGE PATH
-========================================================= */
-
 function getImagePath(image) {
-
-    if (!image) {
-
-        return "/NOJAS-CREATIONS/assets/images/logo.jpg";
-
-    }
-
-
-    if (
-        image.startsWith("http://") ||
-        image.startsWith("https://") ||
-        image.startsWith("/")
-    ) {
-
-        return image;
-
-    }
-
-
-    return "/NOJAS-CREATIONS/" + image;
+    if (!image) return "/assets/images/logo.jpg";
+    if (image.startsWith("http")) return image;
+    if (image.startsWith("/")) return image;
+    return "/" + image.replace(/^\//, "");
 }
 
-
-/* =========================================================
-   RENDER COLLECTION
-========================================================= */
-
-function renderCollection(
-    containerId,
-    products
-) {
-
-    const container =
-        document.getElementById(containerId);
-
-
-    if (!container) {
-
-        console.warn(
-            `Collection container not found: ${containerId}`
-        );
-
-        return;
-    }
-
-
-    /* ================================================
-       NO PRODUCTS
-    ================================================ */
-
+function renderCollection(containerId, products) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
     if (!products.length) {
-
-        container.innerHTML = `
-            <div class="collection-empty">
-                <p>No designs available yet.</p>
-            </div>
-        `;
-
+        container.innerHTML = `<div class="collection-empty"><p>No designs available yet.</p></div>`;
         return;
     }
-
-
-    /* ================================================
-       PRODUCTS
-    ================================================ */
-
-    container.innerHTML =
-        products
-            .map(createProductCard)
-            .join("");
+    container.innerHTML = products.map(createProductCard).join("");
 }
-
-
-/* =========================================================
-   CREATE PRODUCT CARD
-========================================================= */
 
 function createProductCard(product) {
-
     return `
-        <article
-            class="product-card collection-product-card"
-            data-product-id="${product.id}"
-        >
-
-            <div class="product-card-image">
-
-                <img
-                    src="${product.image}"
-                    alt="${escapeHTML(product.name)}"
-                    loading="lazy"
-                >
-
-            </div>
-
-
+        <article class="product-card collection-product-card" data-product-id="${product.id}">
+            <div class="product-card-image"><img src="${product.image}" alt="${escapeHTML(product.name)}" loading="lazy"></div>
             <div class="product-card-content">
-
-                <h3>
-                    ${escapeHTML(product.name)}
-                </h3>
-
-
-                ${
-                    product.description
-                        ? `
-                            <p>
-                                ${escapeHTML(
-                                    product.description
-                                )}
-                            </p>
-                        `
-                        : ""
-                }
-
-
-                ${
-                    product.price > 0
-                        ? `
-                            <span class="product-price">
-                                ₦${formatPrice(
-                                    product.price
-                                )}
-                            </span>
-                        `
-                        : ""
-                }
-
-
-                <a
-                    href="product-details.html?id=${product.id}"
-                    class="product-card-link"
-                >
-                    View Design
-                </a>
-
+                <h3>${escapeHTML(product.name)}</h3>
+                ${product.description ? `<p>${escapeHTML(product.description)}</p>` : ""}
+                ${product.price > 0 ? `<span class="product-price">₦${formatPrice(product.price)}</span>` : ""}
+                <a href="product-details.html?id=${product.id}" class="product-card-link">View Design</a>
             </div>
-
-        </article>
-    `;
+        </article>`;
 }
 
-
-/* =========================================================
-   PRICE FORMAT
-========================================================= */
-
-function formatPrice(price) {
-
-    return Number(price).toLocaleString(
-        "en-NG",
-        {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 2
-        }
-    );
-}
-
-
-/* =========================================================
-   ESCAPE HTML
-========================================================= */
-
-function escapeHTML(value) {
-
-    return String(value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
-}
-
-
-/* =========================================================
-   ERROR MESSAGE
-========================================================= */
-
+function formatPrice(price) { return Number(price).toLocaleString("en-NG"); }
+function escapeHTML(v) { return String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#039;"); }
 function showCollectionError(message) {
-
-    Object.values(collectionConfig).forEach(
-        config => {
-
-            const container =
-                document.getElementById(
-                    config.container
-                );
-
-            if (!container) return;
-
-            container.innerHTML = `
-                <div class="collection-empty">
-                    <p>
-                        Unable to load designs.
-                    </p>
-                </div>
-            `;
-        }
-    );
-
-
-    const latest =
-        document.getElementById(
-            "latestCollection"
-        );
-
-    if (latest) {
-
-        latest.innerHTML = `
-            <div class="collection-empty">
-                <p>
-                    Unable to load latest designs.
-                </p>
-            </div>
-        `;
-    }
-
-
-    console.error(
-        "Collection error:",
-        message
-    );
+    Object.values(collectionConfig).forEach(config => {
+        const c = document.getElementById(config.container);
+        if (c) c.innerHTML = `<div class="collection-empty"><p>Unable to load designs.</p></div>`;
+    });
+    const latest = document.getElementById("latestCollection");
+    if (latest) latest.innerHTML = `<div class="collection-empty"><p>Unable to load latest designs.</p></div>`;
 }
